@@ -1,0 +1,462 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>무리수 먹는 공룡 런 (단일 색상)</title>
+    <style>
+        body {
+            font-family: '맑은 고딕', sans-serif;
+            background-color: #f7f7f7;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            margin: 0;
+            padding: 20px;
+            touch-action: manipulation;
+        }
+
+        h1 { color: #333; margin-bottom: 5px; text-align: center; }
+
+        .instructions {
+            color: #555;
+            text-align: center;
+            margin-bottom: 10px;
+            font-size: 15px;
+            max-width: 650px;
+            line-height: 1.6;
+        }
+
+        .status-board {
+            display: flex;
+            justify-content: space-between;
+            width: 800px;
+            max-width: 100%;
+            margin-bottom: 10px;
+            font-size: 20px;
+            font-weight: bold;
+            color: #2c3e50;
+        }
+
+        .game-container {
+            position: relative;
+            width: 800px;
+            max-width: 100%;
+            height: 250px;
+            background-color: white;
+            border: 2px solid #ccc;
+            border-radius: 8px;
+            overflow: hidden;
+            box-shadow: 0 4px 10px rgba(0,0,0,0.1);
+        }
+
+        canvas { display: block; width: 100%; height: 100%; }
+
+        #overlay {
+            position: absolute;
+            top: 0; left: 0;
+            width: 100%; height: 100%;
+            background: rgba(255, 255, 255, 0.9);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            font-size: 24px;
+            font-weight: bold;
+            color: #333;
+            z-index: 10;
+            text-align: center;
+            padding: 20px;
+            box-sizing: border-box;
+        }
+
+        #overlay.hidden { display: none; }
+
+        #restartBtn {
+            margin-top: 20px;
+            padding: 12px 24px;
+            font-size: 18px;
+            font-weight: bold;
+            background-color: #3498db;
+            color: white;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.2);
+        }
+        #restartBtn:hover { background-color: #2980b9; }
+
+        .rainbow-status {
+            margin-top: 15px;
+            font-size: 18px;
+            font-weight: bold;
+            text-align: center;
+        }
+
+        .colors {
+            display: flex;
+            justify-content: center;
+            gap: 8px;
+            margin-top: 8px;
+        }
+
+        .color-box {
+            width: 32px; height: 32px;
+            border-radius: 50%;
+            border: 2px solid #ccc;
+            background-color: transparent;
+            transition: background-color 0.3s;
+        }
+    </style>
+</head>
+<body>
+
+    <h1>🦖 무리수 먹는 공룡 런! (4단계)</h1>
+    <div class="instructions">
+        <p><strong>스페이스바(Space), 위쪽 화살표(↑)</strong> 또는 <strong>화면을 터치</strong>하여 점프하세요.</p>
+        <p>
+            <strong>[무리수]</strong> : 부딪혀서 무지개색을 모으세요! (예: π, √2)<br>
+            <strong>[유리수]</strong> : 점프해서 피하세요! 부딪히면 게임 오버입니다. (예: 4, 1/2)
+        </p>
+    </div>
+
+    <div class="status-board">
+        <div id="levelDisplay">현재 단계: 1 / 4</div>
+        <div id="scoreDisplay">점수: 00000</div>
+    </div>
+
+    <div class="game-container">
+        <canvas id="gameCanvas" width="800" height="250"></canvas>
+        <div id="overlay">
+            <span id="overlayMsg">스페이스바나 화면을 터치하여 시작하세요!</span>
+            <button id="restartBtn" style="display: none;">다시 시작</button>
+        </div>
+    </div>
+
+    <div class="rainbow-status">
+        수집한 무리수: <span id="eatCount">0</span> / 7
+        <div class="colors" id="colorBoxes">
+            <div class="color-box" id="c0"></div><div class="color-box" id="c1"></div>
+            <div class="color-box" id="c2"></div><div class="color-box" id="c3"></div>
+            <div class="color-box" id="c4"></div><div class="color-box" id="c5"></div>
+            <div class="color-box" id="c6"></div>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const overlay = document.getElementById('overlay');
+        const overlayMsg = document.getElementById('overlayMsg');
+        const restartBtn = document.getElementById('restartBtn');
+        const eatCountDisplay = document.getElementById('eatCount');
+        const levelDisplay = document.getElementById('levelDisplay');
+        const scoreDisplay = document.getElementById('scoreDisplay');
+
+        let isPlaying = false;
+        let isGameOver = false;
+        let animationId;
+        let score = 0; 
+        let rainbowCount = 0; 
+        let currentLevel = 1;
+        let gameSpeed = 6; // 시작 속도
+
+        const rainbowColors = ['#FF0000', '#FF7F00', '#FFD700', '#00FF00', '#0000FF', '#4B0082', '#9400D3'];
+        const defaultDinoColor = '#535353'; 
+        const groundY = 210;
+
+        const dino = {
+            x: 50,
+            y: groundY - 44, 
+            w: 40,           
+            h: 40,           
+            dy: 0,
+            jumpPower: 12.5,
+            gravity: 0.65,
+            isJumping: false,
+            color: defaultDinoColor
+        };
+
+        const levelData = {
+            1: [
+                { text: '4', isIrrational: false }, { text: '0', isIrrational: false }, { text: '1/2', isIrrational: false }, { text: '√9', isIrrational: false },
+                { text: '√2', isIrrational: true }, { text: '√3', isIrrational: true }, { text: 'π', isIrrational: true }
+            ],
+            2: [
+                { text: '-5', isIrrational: false }, { text: '0.75', isIrrational: false }, { text: '√16', isIrrational: false }, { text: '-√4', isIrrational: false },
+                { text: '√5', isIrrational: true }, { text: 'e', isIrrational: true }, { text: '√7', isIrrational: true }, { text: '-√2', isIrrational: true }
+            ],
+            3: [
+                { text: '3.14', isIrrational: false }, { text: '22/7', isIrrational: false }, { text: '√25', isIrrational: false }, { text: '0.33...', isIrrational: false },
+                { text: '2π', isIrrational: true }, { text: '1+√2', isIrrational: true }, { text: '√10', isIrrational: true }, { text: '√8', isIrrational: true }
+            ],
+            4: [
+                { text: '√0.04', isIrrational: false }, { text: 'sin(30°)', isIrrational: false }, { text: '√144', isIrrational: false }, { text: '0.99...', isIrrational: false },
+                { text: '√2/2', isIrrational: true }, { text: 'π/2', isIrrational: true }, { text: '√12', isIrrational: true }, { text: '3√3', isIrrational: true }
+            ]
+        };
+
+        let obstacles = [];
+
+        function handleJump(e) {
+            if (e && e.type === 'keydown' && !['Space', 'ArrowUp'].includes(e.code)) return;
+            if (e) e.preventDefault(); 
+
+            if (!isPlaying && !isGameOver) {
+                startGame();
+            } else if (isPlaying && !dino.isJumping) {
+                dino.isJumping = true;
+                dino.dy = -dino.jumpPower;
+            }
+        }
+
+        document.addEventListener('keydown', handleJump);
+        document.addEventListener('touchstart', handleJump, { passive: false });
+
+        restartBtn.addEventListener('click', () => {
+            currentLevel = 1;
+            resetGame();
+            startGame();
+        });
+
+        function resetGame() {
+            isPlaying = false;
+            isGameOver = false;
+            score = 0;
+            rainbowCount = 0;
+            obstacles = [];
+            
+            // 레벨당 속도 증가폭을 기존 0.5에서 1.5로 크게 상향
+            gameSpeed = 5 + (currentLevel * 1.5); 
+            
+            dino.y = groundY - 44;
+            dino.dy = 0;
+            dino.isJumping = false;
+            dino.color = defaultDinoColor;
+
+            updateUI();
+            overlay.classList.add('hidden');
+            restartBtn.style.display = 'none';
+            
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            drawGround();
+            drawDino();
+        }
+
+        function updateUI() {
+            levelDisplay.innerText = `현재 단계: ${currentLevel} / 4`;
+            eatCountDisplay.innerText = rainbowCount;
+            for(let i=0; i<7; i++) {
+                let box = document.getElementById('c' + i);
+                if (i < rainbowCount) {
+                    box.style.backgroundColor = rainbowColors[i];
+                    box.style.border = '2px solid ' + rainbowColors[i];
+                } else {
+                    box.style.backgroundColor = 'transparent';
+                    box.style.border = '2px solid #ccc';
+                }
+            }
+        }
+
+        function startGame() {
+            isPlaying = true;
+            isGameOver = false;
+            overlay.classList.add('hidden');
+            spawnObstacle();
+            gameLoop();
+        }
+
+        function spawnObstacle() {
+            if (!isPlaying) return;
+
+            const pool = levelData[currentLevel];
+            const randomNum = pool[Math.floor(Math.random() * pool.length)];
+            
+            ctx.font = 'bold 24px Arial';
+            const textWidth = ctx.measureText(randomNum.text).width;
+
+            obstacles.push({
+                x: canvas.width,
+                y: groundY - 30, 
+                w: textWidth, 
+                h: 30,
+                text: randomNum.text,
+                isIrrational: randomNum.isIrrational,
+                eaten: false
+            });
+
+            // 속도가 빨라짐에 따라 장애물 사이의 간격(생성 시간)도 더 짧아지도록 조정
+            const minTime = Math.max(500, 1400 - (gameSpeed * 70));
+            const maxTime = Math.max(900, 2200 - (gameSpeed * 80));
+            const spawnTime = Math.random() * (maxTime - minTime) + minTime;
+            
+            setTimeout(spawnObstacle, spawnTime);
+        }
+
+        function drawGround() {
+            ctx.beginPath();
+            ctx.moveTo(0, groundY);
+            ctx.lineTo(canvas.width, groundY);
+            ctx.strokeStyle = '#535353';
+            ctx.lineWidth = 2;
+            ctx.stroke();
+            
+            ctx.fillStyle = '#535353';
+            ctx.fillRect(100, groundY + 5, 4, 2);
+            ctx.fillRect(250, groundY + 2, 3, 2);
+            ctx.fillRect(400, groundY + 6, 5, 2);
+            ctx.fillRect(600, groundY + 3, 2, 2);
+            ctx.fillRect(750, groundY + 8, 4, 2);
+        }
+
+        function drawDino() {
+            ctx.fillStyle = dino.color;
+            let x = dino.x;
+            let y = dino.y;
+
+            ctx.fillRect(x, y + 20, 6, 12);
+            ctx.fillRect(x + 6, y + 14, 6, 18);
+            ctx.fillRect(x + 12, y + 10, 18, 22);
+            ctx.fillRect(x + 24, y, 22, 16);
+            ctx.fillRect(x + 46, y + 2, 8, 10);
+            
+            if (dino.isJumping) {
+                ctx.fillRect(x + 14, y + 32, 6, 6);
+                ctx.fillRect(x + 24, y + 32, 6, 6);
+            } else {
+                ctx.fillRect(x + 14, y + 32, 6, 12);
+                ctx.fillRect(x + 24, y + 32, 6, 12);
+            }
+            ctx.fillRect(x + 30, y + 16, 8, 4);
+            ctx.fillRect(x + 34, y + 20, 4, 4);
+            
+            ctx.fillStyle = 'white';
+            ctx.fillRect(x + 30, y + 4, 4, 4);
+        }
+
+        function drawObstacles() {
+            for (let i = 0; i < obstacles.length; i++) {
+                let obs = obstacles[i];
+                if (obs.eaten) continue; 
+
+                // 모든 숫자의 색상을 단일 색상(짙은 남색)으로 통일
+                ctx.fillStyle = '#2c3e50'; 
+                ctx.font = 'bold 24px Arial';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(obs.text, obs.x + (obs.w/2), obs.y + (obs.h/2));
+            }
+        }
+
+        function gameLoop() {
+            if (!isPlaying) return;
+
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            score++;
+            scoreDisplay.innerText = `점수: ${Math.floor(score / 5).toString().padStart(5, '0')}`;
+
+            if (dino.isJumping) {
+                dino.y += dino.dy;
+                dino.dy += dino.gravity;
+
+                if (dino.y >= groundY - 44) {
+                    dino.y = groundY - 44;
+                    dino.isJumping = false;
+                    dino.dy = 0;
+                }
+            }
+
+            drawGround();
+            drawDino();
+
+            for (let i = 0; i < obstacles.length; i++) {
+                let obs = obstacles[i];
+                obs.x -= gameSpeed;
+
+                if (obs.x + obs.w < -20) {
+                    obstacles.splice(i, 1);
+                    i--;
+                    continue;
+                }
+
+                if (!obs.eaten) {
+                    let marginX = 8;
+                    let marginY = 5;
+                    let isCollision = 
+                        dino.x < obs.x + obs.w - marginX &&
+                        dino.x + dino.w > obs.x + marginX &&
+                        dino.y < obs.y + obs.h - marginY &&
+                        dino.y + dino.h > obs.y + marginY;
+
+                    if (isCollision) {
+                        if (obs.isIrrational) {
+                            obs.eaten = true;
+                            rainbowCount++;
+                            dino.color = rainbowColors[rainbowCount - 1];
+                            updateUI();
+
+                            if (rainbowCount >= 7) {
+                                levelUp();
+                                return;
+                            }
+                        } else {
+                            gameOver();
+                            return;
+                        }
+                    }
+                }
+            }
+
+            drawObstacles();
+            animationId = requestAnimationFrame(gameLoop);
+        }
+
+        function levelUp() {
+            isPlaying = false;
+            cancelAnimationFrame(animationId);
+            
+            if (currentLevel < 4) {
+                currentLevel++;
+                overlay.classList.remove('hidden');
+                overlayMsg.innerHTML = `🎉 ${currentLevel-1}단계 클리어! 🎉<br><br><span style="font-size:18px; color:#555;">${currentLevel}단계 진입!<br>더 빠르고 복잡한 숫자들이 등장합니다.</span>`;
+                overlayMsg.style.color = '#27ae60';
+                
+                setTimeout(() => {
+                    resetGame();
+                    startGame();
+                }, 2500);
+            } else {
+                gameWin();
+            }
+        }
+
+        function gameOver() {
+            isPlaying = false;
+            isGameOver = true;
+            cancelAnimationFrame(animationId);
+            
+            overlay.classList.remove('hidden');
+            overlayMsg.innerHTML = "앗! 유리수에 부딪혔습니다!<br>유리수는 무조건 점프해서 피해야 합니다!";
+            overlayMsg.style.color = '#e74c3c';
+            restartBtn.style.display = 'block';
+            restartBtn.innerText = "처음부터 다시";
+        }
+
+        function gameWin() {
+            isPlaying = false;
+            isGameOver = true;
+            cancelAnimationFrame(animationId);
+            
+            overlay.classList.remove('hidden');
+            overlayMsg.innerHTML = "🏆 게임 최종 클리어! 🏆<br>모든 단계의 무리수를 완벽히 구별했습니다!";
+            overlayMsg.style.color = '#9400D3';
+            restartBtn.style.display = 'block';
+            restartBtn.innerText = "처음부터 다시";
+        }
+
+        resetGame();
+
+    </script>
+</body>
+</html>
